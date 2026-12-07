@@ -7,9 +7,7 @@ It must reject three bad replies and accept a correct answer from each group of 
 
 import sqlite3
 
-import anthropic
-
-from wallet_agent.agent import explain_error
+from wallet_agent.agent import explain_error, make_client
 from wallet_agent.support import Context
 from wallet_agent.tools import run_tool
 
@@ -83,6 +81,6 @@ def check_judge(client) -> bool:
 
 if __name__ == "__main__":
     try:
-        raise SystemExit(0 if check_judge(anthropic.Anthropic()) else 1)
+        raise SystemExit(0 if check_judge(make_client()) else 1)
     except Exception as error:
         raise SystemExit(explain_error(error) or f"{type(error).__name__}: {error}")

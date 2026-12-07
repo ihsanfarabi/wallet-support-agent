@@ -75,8 +75,7 @@ flowchart LR
 Install [uv](https://docs.astral.sh/uv/) and save an [OpenRouter key](https://openrouter.ai/settings/keys) in a local `.env` file. Chat and live model evaluations use API credit.
 
 ```dotenv
-ANTHROPIC_BASE_URL=https://openrouter.ai/api
-ANTHROPIC_AUTH_TOKEN=your-key
+OPENROUTER_API_KEY=your-key
 ```
 
 Start the application from the repository root, then open [localhost:8000](http://localhost:8000). The repository includes the built frontend.

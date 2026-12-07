@@ -10,13 +10,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
-import anthropic
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, StringConstraints
 
-from .agent import Conversation, run_turn
+from .agent import Conversation, make_client, run_turn
 from .db import DEFAULT_DB_PATH, connect
 from .seed import seed
 from .support import decide_refund, refund_checks
@@ -70,7 +69,7 @@ def create_app(
     db_path: str = DEFAULT_DB_PATH, client=None, results_path: str = "evals/results/latest.json"
 ) -> FastAPI:
     app = FastAPI(title="Wallet Support")
-    client = client or anthropic.Anthropic()
+    client = client or make_client()
     sessions: dict[str, Session] = {}
 
     with closing(connect(db_path)) as conn:
@@ -110,7 +109,7 @@ def create_app(
         problem = None
         if session.conversation.closed:
             problem = HTTPException(409, "This conversation is closed.")
-        elif body.text is None and (not history or history[-1]["role"] != "user"):
+        elif body.text is None and (not history or history[-1]["role"] not in ("user", "tool")):
             problem = HTTPException(422, "There is nothing to retry.")
         if problem:
             session.working.release()

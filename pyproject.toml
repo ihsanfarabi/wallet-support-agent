@@ -4,8 +4,8 @@ version = "0.1.0"
 description = "A customer support agent for a simulated e-wallet"
 requires-python = ">=3.14"
 dependencies = [
-    "anthropic>=2.16,<3",
     "fastapi",
+    "openai>=3.63,<4",
     "pyyaml",
     "uvicorn",
 ]

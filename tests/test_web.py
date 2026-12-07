@@ -79,6 +79,13 @@ def test_retry_after_an_error(app_with, start):
     assert events(http.post(url, json={"text": None})) == [{"type": "reply", "text": "Hello"}]
 
 
+def test_retry_after_an_error_between_tool_calls(app_with, start):
+    http = app_with(FakeClient(use(("list_transactions", {})), api_error(), say("Hello")))
+    url = start(http)
+    assert events(http.post(url, json={"text": "Hi"}))[-1]["type"] == "error"
+    assert events(http.post(url, json={"text": None})) == [{"type": "reply", "text": "Hello"}]
+
+
 def test_closed_conversation_is_rejected(app_with, start):
     http = app_with(FakeClient(say("")))
     url = start(http)

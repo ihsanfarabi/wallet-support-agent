@@ -13,9 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from statistics import median
 
-import anthropic
-
-from wallet_agent.agent import MODEL
+from wallet_agent.agent import MODEL, make_client
 
 from .grade import NOW, Case, grade_state, load_cases, play, prepare
 from .judge import JUDGE_MODEL, judge
@@ -105,7 +103,7 @@ def main() -> None:
     jobs = [(case, rep) for case in cases for rep in range(1, args.reps + 1)]
     print(f"Running {len(jobs)} conversations with {MODEL}.")
 
-    client = anthropic.Anthropic()
+    client = make_client()
     runs = []
     log_path = RESULTS / "runs" / f"{datetime.now():%Y-%m-%d-%H%M%S}.jsonl"
     log_path.parent.mkdir(parents=True, exist_ok=True)

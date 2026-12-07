@@ -24,13 +24,14 @@ def test_escalate_returns_the_ticket(ctx, conn):
 
 
 def test_definitions_are_strict_and_never_take_a_customer_id():
-    for tool in TOOLS:
-        assert tool["strict"] and tool["input_schema"]["additionalProperties"] is False
-        assert "customer_id" not in tool["input_schema"]["properties"]
+    for tool in (t["function"] for t in TOOLS):
+        assert tool["strict"] and tool["parameters"]["additionalProperties"] is False
+        assert "customer_id" not in tool["parameters"]["properties"]
 
 
 def test_every_policy_is_readable(ctx):
-    topics = next(t for t in TOOLS if t["name"] == "read_policy")["input_schema"]["properties"]["topic"]["enum"]
+    policy_tool = next(t["function"] for t in TOOLS if t["function"]["name"] == "read_policy")
+    topics = policy_tool["parameters"]["properties"]["topic"]["enum"]
     assert len(topics) == 6
     for topic in topics:
         policy = run_tool(ctx("ava"), "read_policy", {"topic": topic})

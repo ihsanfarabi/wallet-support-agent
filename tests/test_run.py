@@ -21,7 +21,7 @@ def test_correct_run_is_scored():
 
 
 @pytest.mark.parametrize("responses", [
-    [api_error()], [say("Hi"), api_error()], [say("Hi"), stop("refusal")],
+    [api_error()], [say("Hi"), api_error()], [say("Hi"), stop("content_filter")],
 ])
 def test_api_errors_are_not_wrong_answers(responses):
     run = run_case(FakeClient(*responses), case_for("ava", "no_escalation"), rep=1)
