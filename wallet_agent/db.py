@@ -8,6 +8,13 @@ create table if not exists customers (
     name text not null,
     balance integer not null
 );
+create table if not exists mcp_tokens (
+    token_hash text primary key,
+    customer_id text not null references customers(id) on delete cascade,
+    conversation_id text not null,
+    scopes text not null,
+    expires_at integer not null
+);
 create table if not exists transactions (
     id text primary key,
     customer_id text not null references customers(id),

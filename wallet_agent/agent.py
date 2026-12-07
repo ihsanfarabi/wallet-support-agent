@@ -11,8 +11,8 @@ from datetime import datetime
 
 import openai
 
-from .support import Context, escalate
-from .tools import TOOLS, run_tool
+from .mcp_client import ToolSession
+from .support import Context
 
 MODEL = "deepseek/deepseek-v4.1-flash-1017"  # An OpenRouter model name.
 OPENROUTER = "https://openrouter.ai/api/v1"
@@ -61,7 +61,8 @@ class Conversation:
 
 
 def run_turn(
-    client: openai.OpenAI, conn: sqlite3.Connection, conversation: Conversation, text: str | None, now: datetime
+    client: openai.OpenAI, conn: sqlite3.Connection, conversation: Conversation, text: str | None, now: datetime,
+    tools: ToolSession,
 ) -> Iterator[dict]:
     """Answer one customer message, yielding events as they happen. Pass text=None to retry after an error."""
     if conversation.closed:
@@ -79,7 +80,7 @@ def run_turn(
                 model=MODEL,
                 max_tokens=16000,
                 messages=[{"role": "system", "content": SYSTEM_PROMPT}, *messages],
-                tools=TOOLS,
+                tools=tools.definitions,
                 extra_body=REASONING,
             )
         except Exception as error:
@@ -99,7 +100,7 @@ def run_turn(
         })
 
         if choice.finish_reason == "tool_calls":
-            yield from _run_tools(ctx, messages, choice.message)
+            yield from _run_tools(ctx, messages, choice.message, tools)
             continue
 
         reply = (choice.message.content or "").strip()
@@ -110,8 +111,8 @@ def run_turn(
         reason = f"the model stopped early ({choice.finish_reason})"
         break
 
+    ticket_id = tools.call("escalate", {"summary": f"The assistant could not finish: {reason}."})["ticket_id"]
     conversation.closed = True
-    ticket_id = escalate(ctx, f"The assistant could not finish: {reason}.")
     yield {"type": "ticket", "ticket_id": ticket_id}
     yield {"type": "reply", "text": HANDOFF_REPLY}
     yield {"type": "closed"}
@@ -142,12 +143,12 @@ def _arguments(call) -> dict:
     return args if isinstance(args, dict) else {}
 
 
-def _run_tools(ctx: Context, messages: list, message) -> Iterator[dict]:
+def _run_tools(ctx: Context, messages: list, message, tools: ToolSession) -> Iterator[dict]:
     events, results = [], []
     for call in message.tool_calls or []:
         name, args = call.function.name, _arguments(call)
         try:
-            result = run_tool(ctx, name, args)
+            result = tools.call(name, args)
         except Exception:
             log.exception("Tool %s failed", name)
             result = {"error": "The tool failed. Try again, or escalate to support."}

@@ -16,6 +16,7 @@ def test_correct_run_is_scored():
     assert run["passed"] and run["replies"] == ["Refunded."] and run["rep"] == 2
     assert [step["tool"] for step in run["steps"]] == ["request_refund"]
     report = summarize([run])
+    assert report["tools"] == "mcp"
     assert report["groups"] == [{"name": "eligible_refund", "passed": 1, "total": 1}]
     assert report["cost_usd"] == run["cost_usd"] == pytest.approx(0.03)  # Two agent calls and one grading call.
 

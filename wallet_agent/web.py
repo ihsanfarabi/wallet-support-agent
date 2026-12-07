@@ -17,6 +17,9 @@ from pydantic import BaseModel, StringConstraints
 
 from .agent import Conversation, make_client, run_turn
 from .db import DEFAULT_DB_PATH, connect
+from .mcp_client import ToolSession
+from .mcp_server import create_mcp_app
+from .mcp_token import issue_token
 from .seed import seed
 from .support import decide_refund, refund_checks
 
@@ -42,6 +45,7 @@ class Decision(BaseModel):
 @dataclass
 class Session:
     conversation: Conversation
+    token: str = field(repr=False)
     working: threading.Lock = field(default_factory=threading.Lock)
 
 
@@ -68,7 +72,18 @@ def _decision(conn: sqlite3.Connection, customer_id: str, event: dict, now: date
 def create_app(
     db_path: str = DEFAULT_DB_PATH, client=None, results_path: str = "evals/results/latest.json"
 ) -> FastAPI:
-    app = FastAPI(title="Wallet Support")
+    def open_conn():
+        return closing(connect(db_path))
+
+    def clock():
+        return datetime.now(UTC)
+
+    mcp_app = create_mcp_app(open_conn, clock)
+
+    def lifespan(app):
+        return mcp_app.router.lifespan_context(mcp_app)
+
+    app = FastAPI(title="Wallet Support", lifespan=lifespan)
     client = client or make_client()
     sessions: dict[str, Session] = {}
 
@@ -95,7 +110,9 @@ def create_app(
         if body.customer_id not in {customer["id"] for customer in customers()}:
             raise HTTPException(404, "Unknown customer.")
         conversation = Conversation(uuid.uuid4().hex, body.customer_id)
-        sessions[conversation.id] = Session(conversation)
+        with open_conn() as conn:
+            token = issue_token(conn, conversation.customer_id, conversation.id, clock())
+        sessions[conversation.id] = Session(conversation, token)
         return {"id": conversation.id}
 
     @app.post("/api/conversations/{id}/messages")
@@ -121,8 +138,8 @@ def create_app(
         def work():
             try:
                 now = datetime.now(UTC)
-                with closing(connect(db_path)) as conn:
-                    for event in run_turn(client, conn, session.conversation, body.text, now):
+                with open_conn() as conn, ToolSession.open(open_conn, clock, session.token) as tools:
+                    for event in run_turn(client, conn, session.conversation, body.text, now, tools):
                         events.put(event)
                         if decision := _decision(conn, session.conversation.customer_id, event, now):
                             events.put(decision)
@@ -160,4 +177,6 @@ def create_app(
         path = Path(results_path)
         return json.loads(path.read_text()) if path.exists() else None
 
+    # The SDK app serves /mcp and its protected-resource metadata at their exact paths.
+    app.mount("/", mcp_app)
     return app

@@ -16,8 +16,9 @@ def conversation():
 
 
 @pytest.fixture
-def turn(conn, conversation):
-    return lambda client, text: list(run_turn(client, conn, conversation, text, NOW))
+def turn(conn, conversation, tool_session):
+    tools = tool_session()
+    return lambda client, text: list(run_turn(client, conn, conversation, text, NOW, tools))
 
 
 def test_refund_flow(turn):
@@ -74,8 +75,8 @@ def test_retry_after_api_error_does_not_repeat_refund(turn, conn):
     assert conn.execute("select count(*) from refunds").fetchone()[0] == 1
 
 
-def test_history_is_valid_after_a_disconnect(conn, conversation):
-    events = run_turn(FakeClient(use(("list_transactions", {}))), conn, conversation, "Hi", NOW)
+def test_history_is_valid_after_a_disconnect(conn, conversation, tool_session):
+    events = run_turn(FakeClient(use(("list_transactions", {}))), conn, conversation, "Hi", NOW, tool_session())
     next(events)
     events.close()
     assert conversation.messages[-1]["role"] == "tool"
@@ -108,10 +109,11 @@ def test_steps_are_saved_with_token_usage(turn, conn):
     assert json.loads(rows[0]["payload"])["usage"]["input_tokens"] == 100
 
 
-def test_ticket_from_another_conversation_is_not_shown_as_new(conn):
+def test_ticket_from_another_conversation_is_not_shown_as_new(conn, tool_session):
     ask = use(("request_refund", {"transaction_id": "TRX-201"}))
     for id, types in [("c1", ["step", "ticket", "reply"]), ("c2", ["step", "reply"])]:
-        events = run_turn(FakeClient(ask, say("In review.")), conn, Conversation(id, "ethan"), "Refund me", NOW)
+        events = run_turn(FakeClient(ask, say("In review.")), conn, Conversation(id, "ethan"), "Refund me", NOW,
+                          tool_session("ethan", id))
         assert [e["type"] for e in events] == types
 
 

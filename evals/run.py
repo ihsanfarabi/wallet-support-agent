@@ -71,6 +71,7 @@ def summarize(runs: list[dict]) -> dict:
         groups.append({"name": name, "passed": sum(results), "total": len(results)})
     return {
         "created_at": datetime.now(UTC).isoformat(),
+        "tools": "mcp",
         "agent_model": MODEL,
         "judge_model": JUDGE_MODEL,
         "groups": groups,

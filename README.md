@@ -2,6 +2,8 @@
 
 An AI support agent for e-wallet customers. It investigates missing transfers, answers policy questions, and sends disputed payments to support staff. For a failed transfer, the agent can request a refund. The Python backend decides whether to credit the account or send the request for review.
 
+**Stack** · Python, FastAPI, SQLite, MCP Streamable HTTP, OpenRouter tool calling, model evaluations, and React.
+
 ## Try the two-transfer demo
 
 **[Open the interactive replay](https://ihsanfarabi.github.io/wallet-support-agent/refund-replay.html)** to follow the request, inspect the recorded tool results, and read the agent’s full reply. The demo runs in your browser without an API key. All wallet amounts are in US dollars (USD).
@@ -56,13 +58,15 @@ The database checks passed. The reply check caught the false claim. The case stu
 flowchart LR
     Chat[Customer chat] --> API[FastAPI] --> Agent[Agent loop]
     Agent <--> Model[Model via OpenRouter]
-    Agent --> Tools[Account and policy tools]
-    Tools -->|Request refund| Rules[Refund rules]
+    Agent --> Client[MCP client]
+    Client --> MCP["/mcp · wallet tools"]
+    External[External MCP client] --> MCP
+    MCP -->|Request refund| Rules[Refund rules]
     Staff[Staff review] -->|Approve or decline| Rules
     Rules --> DB[(SQLite)]
 ```
 
-- **Account access.** FastAPI binds the selected customer to a conversation. The tools use that account for every transaction lookup. The model supplies a transaction ID when it requests a refund. [Agent loop](wallet_agent/agent.py) · [Tool definitions](wallet_agent/tools.py)
+- **Account access.** FastAPI issues a bearer token for the selected customer and conversation and keeps it on the server. The agent calls the five wallet tools over authenticated MCP. On every request, the server checks the token against its hash in SQLite, checks its expiry and scope, and takes the customer and conversation from that record. Tool arguments must match the published schema. [MCP server](wallet_agent/mcp_server.py) · [Tool definitions](wallet_agent/tools.py)
 - **Payment rules.** The backend checks ownership, transfer status, balance deduction, and previous refunds. A qualifying transfer above $1,000.00 or older than 30 days needs staff approval. The refund record and balance change are written in one database transaction. A unique constraint allows one refund per transfer. [Refund logic](wallet_agent/support.py) · [Database schema](wallet_agent/db.py)
 - **Customer confirmation.** The chat shows the transaction, amount, and checks behind a decision. Refund and ticket confirmations use database records. The agent's written explanation appears alongside them. [Web API](wallet_agent/web.py) · [Decision receipt](web/src/Slip.tsx)
 
@@ -85,6 +89,18 @@ uv run --env-file .env uvicorn wallet_agent.web:create_app --factory
 ```
 
 The local environment stores synthetic USD balances and transaction amounts as integer cents in `wallet-usd.db`. Starting the app creates the USD sample accounts. Earlier installations keep their original `demo.db`. The account selector and staff view are open to anyone with access to the app. The staff queue displays refund reviews. Other support tickets are stored in SQLite. Chat history ends when the server stops. Balances, refunds, tickets, and agent steps persist.
+
+### Use the tools from Claude Code
+
+Start the wallet app, then issue a 24-hour token for a sample customer from the repository root.
+
+```bash
+uv run python -m wallet_agent.mcp_token ava
+```
+
+Run the printed `claude mcp add` command locally. It registers `http://localhost:8000/mcp` with the bearer token. Ask Claude to list Ava’s recent transactions. Ava can see TRX-101 and TRX-102. Looking up Ethan’s TRX-201 returns `not_found`. Each CLI token starts a separate conversation for support tickets. Resetting the sample accounts revokes all tokens.
+
+### Local checks
 
 **Restore sample accounts.** Stop the server and run the following command from the repository root. It replaces all local wallet data, including balances, refunds, tickets, and agent steps. It sets transaction dates relative to the time of the restore. Restart the server afterward.
 

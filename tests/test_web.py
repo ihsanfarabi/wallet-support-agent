@@ -44,6 +44,28 @@ def test_chat_streams_events(app_with, start):
     assert events(http.post(start(http), json={"text": "Hi"})) == [{"type": "reply", "text": "Hello"}]
 
 
+def test_conversation_credential_stays_on_the_server(app_with, monkeypatch):
+    issued = []
+    issue = web.issue_token
+
+    def capture(*args):
+        token = issue(*args)
+        issued.append(token)
+        return token
+
+    monkeypatch.setattr(web, "issue_token", capture)
+    model = FakeClient(use(("list_transactions", {})), say("Done."))
+    with app_with(model) as http:
+        assert http.post("/mcp").status_code == 401
+        started = http.post("/api/conversations", json={"customer_id": "ava"})
+        conversation = started.json()
+        assert set(conversation) == {"id"}
+        response = http.post(f"/api/conversations/{conversation['id']}/messages", json={"text": "Show my transfers"})
+    assert events(response)[-1]["type"] == "reply"
+    token, = issued
+    assert all(token not in data for data in (started.text, response.text, str(model.calls)))
+
+
 def test_lists_customers(app_with):
     assert {"id": "ava", "name": "Ava", "balance": 75_000} in app_with(FakeClient()).get("/api/customers").json()
 
