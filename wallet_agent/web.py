@@ -6,22 +6,28 @@ import threading
 import uuid
 from contextlib import closing
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated
 
-import anthropic
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.routing import Match, Mount
 from pydantic import BaseModel, StringConstraints
 
-from .agent import Conversation, run_turn
+from .agent import Conversation, make_client, run_turn
 from .db import DEFAULT_DB_PATH, connect
+from .mcp_client import ToolSession
+from .mcp_server import create_mcp_app
+from .mcp_token import issue_token, public_url, revoke_token
 from .seed import seed
 from .support import decide_refund, refund_checks
 
 log = logging.getLogger(__name__)
+
+# Each turn gets its own token, revoked when the turn ends, so a chat left open never outlives its credential.
+TURN_TOKEN_TTL = timedelta(hours=1)
 
 # Built from web/ with `npm run build`.
 STATIC = Path(__file__).parent / "static"
@@ -38,6 +44,19 @@ class Message(BaseModel):
 
 class Decision(BaseModel):
     approve: bool
+
+
+class ExactMount(Mount):
+    """Mounts an app at the root but claims only the paths it serves, so other paths stay with the API."""
+
+    def __init__(self, app):
+        super().__init__("/", app=app)
+        self.paths = {route.path for route in app.routes}
+
+    def matches(self, scope):
+        if scope["type"] != "lifespan" and scope.get("path") not in self.paths:
+            return Match.NONE, {}
+        return super().matches(scope)
 
 
 @dataclass
@@ -69,8 +88,19 @@ def _decision(conn: sqlite3.Connection, customer_id: str, event: dict, now: date
 def create_app(
     db_path: str = DEFAULT_DB_PATH, client=None, results_path: str = "evals/results/latest.json"
 ) -> FastAPI:
-    app = FastAPI(title="Wallet Support")
-    client = client or anthropic.Anthropic()
+    def open_conn():
+        return closing(connect(db_path))
+
+    def clock():
+        return datetime.now(UTC)
+
+    mcp_app = create_mcp_app(open_conn, clock, public_url())
+
+    def lifespan(app):
+        return mcp_app.router.lifespan_context(mcp_app)
+
+    app = FastAPI(title="Wallet Support", lifespan=lifespan)
+    client = client or make_client()
     sessions: dict[str, Session] = {}
 
     with closing(connect(db_path)) as conn:
@@ -110,7 +140,7 @@ def create_app(
         problem = None
         if session.conversation.closed:
             problem = HTTPException(409, "This conversation is closed.")
-        elif body.text is None and (not history or history[-1]["role"] != "user"):
+        elif body.text is None and (not history or history[-1]["role"] not in ("user", "tool")):
             problem = HTTPException(422, "There is nothing to retry.")
         if problem:
             session.working.release()
@@ -120,17 +150,27 @@ def create_app(
         events: queue.Queue[dict | None] = queue.Queue()
 
         def work():
+            conversation = session.conversation
+            token = None
             try:
                 now = datetime.now(UTC)
-                with closing(connect(db_path)) as conn:
-                    for event in run_turn(client, conn, session.conversation, body.text, now):
-                        events.put(event)
-                        if decision := _decision(conn, session.conversation.customer_id, event, now):
-                            events.put(decision)
+                with open_conn() as conn:
+                    token = issue_token(conn, conversation.customer_id, conversation.id, now, TURN_TOKEN_TTL)
+                    with ToolSession.open(open_conn, clock, token) as tools:
+                        for event in run_turn(client, conn, conversation, body.text, now, tools):
+                            events.put(event)
+                            if decision := _decision(conn, conversation.customer_id, event, now):
+                                events.put(decision)
             except Exception:
                 log.exception("The turn failed")
                 events.put({"type": "error", "message": "Something went wrong. Please try again."})
             finally:
+                try:
+                    if token:
+                        with open_conn() as conn:
+                            revoke_token(conn, token)
+                except Exception:
+                    log.exception("Could not revoke the turn's token")  # It still expires after TURN_TOKEN_TTL.
                 session.working.release()
                 events.put(None)
 
@@ -161,4 +201,6 @@ def create_app(
         path = Path(results_path)
         return json.loads(path.read_text()) if path.exists() else None
 
+    # The SDK app serves /mcp and its protected-resource metadata at their exact paths.
+    app.router.routes.append(ExactMount(mcp_app))
     return app

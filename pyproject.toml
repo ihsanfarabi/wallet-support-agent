@@ -4,14 +4,20 @@ version = "0.1.0"
 description = "A customer support agent for a simulated e-wallet"
 requires-python = ">=3.14"
 dependencies = [
-    "anthropic>=2.16,<3",
+    "anyio>=4.16.0",
     "fastapi",
+    "httpx2>=2.17.0",
+    "jsonschema>=4.26.0",
+    "mcp>=2.3,<3",
+    "openai>=3.63,<4",
     "pyyaml",
     "uvicorn",
 ]
 
 [dependency-groups]
-dev = ["httpx2", "pytest"]
+dev = [
+ "pytest",
+]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

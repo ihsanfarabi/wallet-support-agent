@@ -1,11 +1,11 @@
 import json
 
-import anthropic
+import openai
 import pytest
 
 from tests.conftest import NOW
 from tests.fakes import FakeClient, api_error, say, status_error, stop, use
-from wallet_agent.agent import Conversation, run_turn
+from wallet_agent.agent import OPENROUTER, Conversation, make_client, run_turn
 
 REFUND = ("request_refund", {"transaction_id": "TRX-101"})
 
@@ -16,8 +16,9 @@ def conversation():
 
 
 @pytest.fixture
-def turn(conn, conversation):
-    return lambda client, text: list(run_turn(client, conn, conversation, text, NOW))
+def turn(conn, conversation, tool_session):
+    tools = tool_session()
+    return lambda client, text: list(run_turn(client, conn, conversation, text, NOW, tools))
 
 
 def test_refund_flow(turn):
@@ -35,25 +36,34 @@ def test_conversation_continues_with_full_history(turn):
     turn(FakeClient(say("Hello")), "Hi")
     client = FakeClient(say("Bye"))
     turn(client, "Thanks")
-    assert [m["role"] for m in client.calls[0]["messages"]] == ["user", "assistant", "user"]
+    assert [m["role"] for m in client.calls[0]["messages"]] == ["system", "user", "assistant", "user"]
 
 
 def test_parallel_results_share_one_message(turn):
     tools = use(("list_transactions", {}), ("read_policy", {"topic": "failed-transfers"}))
     client = FakeClient(tools, say("Hi"))
     turn(client, "Hi")
-    assert [b["type"] for b in client.calls[1]["messages"][-1]["content"]] == ["tool_result"] * 2
-    assert client.calls[1]["messages"][-2]["content"] is tools.content
+    messages = client.calls[1]["messages"]
+    assert [m["role"] for m in messages[-3:]] == ["assistant", "tool", "tool"]
+    assert [c["id"] for c in messages[-3]["tool_calls"]] == [m["tool_call_id"] for m in messages[-2:]]
 
 
-def test_tool_failure_is_returned_to_the_model(turn):
+def test_tool_failure_is_returned_to_the_model(turn, caplog):
     client = FakeClient(use(("missing_tool", {})), say("Sorry"))
     turn(client, "Hi")
-    assert client.calls[1]["messages"][-1]["content"][0]["is_error"] is True
+    assert json.loads(client.calls[1]["messages"][-1]["content"]) == {"error": "Unknown tool: missing_tool"}
+    assert not caplog.records  # The model's mistake is not a crash to log.
+
+
+def test_malformed_arguments_are_returned_to_the_model(turn, conn):
+    client = FakeClient(use(("request_refund", "{not json")), say("Sorry"))
+    events = turn(client, "Refund me")
+    assert events[0]["input"] == {} and "transaction_id" in events[0]["result"]["error"]
+    assert conn.execute("select count(*) from refunds").fetchone()[0] == 0
 
 
 @pytest.mark.parametrize("responses", [
-    [stop("refusal")], [stop("max_tokens")], [say("")], [use(("list_transactions", {}))] * 10,
+    [stop("content_filter")], [stop("length")], [say("")], [use(("list_transactions", {}))] * 10,
 ])
 def test_hands_off_when_it_cannot_finish(turn, conversation, responses):
     assert [e["type"] for e in turn(FakeClient(*responses), "Hi")][-3:] == ["ticket", "reply", "closed"]
@@ -66,18 +76,17 @@ def test_retry_after_api_error_does_not_repeat_refund(turn, conn):
     assert conn.execute("select count(*) from refunds").fetchone()[0] == 1
 
 
-def test_history_is_valid_after_a_disconnect(conn, conversation):
-    events = run_turn(FakeClient(use(("list_transactions", {}))), conn, conversation, "Hi", NOW)
+def test_history_is_valid_after_a_disconnect(conn, conversation, tool_session):
+    events = run_turn(FakeClient(use(("list_transactions", {}))), conn, conversation, "Hi", NOW, tool_session())
     next(events)
     events.close()
-    assert conversation.messages[-1]["content"][0]["type"] == "tool_result"
+    assert conversation.messages[-1]["role"] == "tool"
 
 
 @pytest.mark.parametrize("error,text", [
-    (TypeError("Could not resolve authentication method."), "API credentials"),
-    (anthropic.CredentialsError("expired login"), "API credentials"),
-    (status_error(anthropic.AuthenticationError, 401), "API credentials"),
-    (status_error(anthropic.PaymentRequiredError, 402), "needs credit"),
+    (status_error(openai.AuthenticationError, 401), "API credentials"),
+    (status_error(openai.APIStatusError, 402), "needs credit"),
+    (api_error(), "unavailable"),
 ])
 def test_setup_problems_are_explained(turn, error, text):
     assert text in turn(FakeClient(error), "Hi")[-1]["message"]
@@ -101,8 +110,16 @@ def test_steps_are_saved_with_token_usage(turn, conn):
     assert json.loads(rows[0]["payload"])["usage"]["input_tokens"] == 100
 
 
-def test_ticket_from_another_conversation_is_not_shown_as_new(conn):
+def test_ticket_from_another_conversation_is_not_shown_as_new(conn, tool_session):
     ask = use(("request_refund", {"transaction_id": "TRX-201"}))
     for id, types in [("c1", ["step", "ticket", "reply"]), ("c2", ["step", "reply"])]:
-        events = run_turn(FakeClient(ask, say("In review.")), conn, Conversation(id, "ethan"), "Refund me", NOW)
+        events = run_turn(FakeClient(ask, say("In review.")), conn, Conversation(id, "ethan"), "Refund me", NOW,
+                          tool_session("ethan", id))
         assert [e["type"] for e in events] == types
+
+
+def test_client_never_sends_an_openai_key_to_openrouter(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "real-openai-key")
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    client = make_client()
+    assert client.api_key == "missing" and str(client.base_url).rstrip("/") == OPENROUTER

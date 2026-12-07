@@ -2,18 +2,21 @@
 
 import json
 import logging
+import os
 import sqlite3
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
 
-import anthropic
+import openai
 
-from .support import Context, escalate
-from .tools import TOOLS, run_tool
+from .mcp_client import ToolError, ToolSession
+from .support import Context
 
 MODEL = "deepseek/deepseek-v4.1-flash-1017"  # An OpenRouter model name.
+OPENROUTER = "https://openrouter.ai/api/v1"
+REASONING = {"reasoning": {"effort": "medium"}}  # OpenRouter's setting, sent outside the OpenAI request schema.
 MAX_MODEL_CALLS = 10
 
 SYSTEM_PROMPT = """\
@@ -43,6 +46,12 @@ HANDOFF_REPLY = (
 log = logging.getLogger(__name__)
 
 
+def make_client() -> openai.OpenAI:
+    """An OpenRouter client. It reads only OPENROUTER_API_KEY, so an OpenAI key in the environment never goes to
+    OpenRouter. Without a key the app still starts, and the first reply says that credentials are missing."""
+    return openai.OpenAI(base_url=OPENROUTER, api_key=os.environ.get("OPENROUTER_API_KEY") or "missing")
+
+
 @dataclass
 class Conversation:
     id: str
@@ -52,7 +61,8 @@ class Conversation:
 
 
 def run_turn(
-    client: anthropic.Anthropic, conn: sqlite3.Connection, conversation: Conversation, text: str | None, now: datetime
+    client: openai.OpenAI, conn: sqlite3.Connection, conversation: Conversation, text: str | None, now: datetime,
+    tools: ToolSession,
 ) -> Iterator[dict]:
     """Answer one customer message, yielding events as they happen. Pass text=None to retry after an error."""
     if conversation.closed:
@@ -66,14 +76,12 @@ def run_turn(
     for _ in range(MAX_MODEL_CALLS):
         started = time.monotonic()
         try:
-            response = client.messages.create(
+            response = client.chat.completions.create(
                 model=MODEL,
                 max_tokens=16000,
-                output_config={"effort": "medium"},
-                cache_control={"type": "ephemeral"},
-                system=SYSTEM_PROMPT,
-                tools=TOOLS,
-                messages=messages,
+                messages=[{"role": "system", "content": SYSTEM_PROMPT}, *messages],
+                tools=tools.definitions,
+                extra_body=REASONING,
             )
         except Exception as error:
             message = explain_error(error)
@@ -83,27 +91,28 @@ def run_turn(
             _save_step(ctx, "error", {"error": type(error).__name__, "message": str(error)})
             yield {"type": "error", "message": message}
             return
+        choice = response.choices[0]
         _save_step(ctx, "model_call", {
             "model": response.model,
-            "stop_reason": response.stop_reason,
+            "stop_reason": choice.finish_reason,
             "seconds": round(time.monotonic() - started, 2),
             "usage": usage_dict(response.usage),
         })
 
-        if response.stop_reason == "tool_use":
-            yield from _run_tools(ctx, messages, response)
+        if choice.finish_reason == "tool_calls":
+            yield from _run_tools(ctx, messages, choice.message, tools)
             continue
 
-        reply = "".join(block.text for block in response.content if block.type == "text").strip()
-        if response.stop_reason == "end_turn" and reply:
-            messages.append({"role": "assistant", "content": response.content})
+        reply = (choice.message.content or "").strip()
+        if choice.finish_reason == "stop" and reply:
+            messages.append(_assistant(choice.message))
             yield {"type": "reply", "text": reply}
             return
-        reason = f"the model stopped early ({response.stop_reason})"
+        reason = f"the model stopped early ({choice.finish_reason})"
         break
 
+    ticket_id = tools.call("escalate", {"summary": f"The assistant could not finish: {reason}."})["ticket_id"]
     conversation.closed = True
-    ticket_id = escalate(ctx, f"The assistant could not finish: {reason}.")
     yield {"type": "ticket", "ticket_id": ticket_id}
     yield {"type": "reply", "text": HANDOFF_REPLY}
     yield {"type": "closed"}
@@ -111,39 +120,56 @@ def run_turn(
 
 def usage_dict(usage) -> dict[str, float]:
     """Token counts, and the cost in US dollars that OpenRouter adds."""
-    keys = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "cost")
-    return {key: getattr(usage, key, None) or 0 for key in keys}
+    cached = getattr(getattr(usage, "prompt_tokens_details", None), "cached_tokens", None)
+    return {
+        "input_tokens": getattr(usage, "prompt_tokens", None) or 0,
+        "output_tokens": getattr(usage, "completion_tokens", None) or 0,
+        "cached_input_tokens": cached or 0,
+        "cost": getattr(usage, "cost", None) or 0,
+    }
 
 
-def _run_tools(ctx: Context, messages: list, response) -> Iterator[dict]:
+def _assistant(message) -> dict:
+    """The model's message as it came, so OpenRouter also gets back the reasoning it returned."""
+    return message.model_dump(exclude_none=True)
+
+
+def _arguments(call) -> dict:
+    """The tool's arguments. Anything but a JSON object becomes {}, and the tool then reports what is missing."""
+    try:
+        args = json.loads(call.function.arguments or "{}")
+    except json.JSONDecodeError:
+        return {}
+    return args if isinstance(args, dict) else {}
+
+
+def _run_tools(ctx: Context, messages: list, message, tools: ToolSession) -> Iterator[dict]:
     events, results = [], []
-    for block in response.content:
-        if block.type != "tool_use":
-            continue
-        failed = False
+    for call in message.tool_calls or []:
+        name, args = call.function.name, _arguments(call)
         try:
-            result = run_tool(ctx, block.name, block.input)
+            result = tools.call(name, args)
+        except ToolError as error:
+            result = {"error": str(error)}
         except Exception:
-            log.exception("Tool %s failed", block.name)
-            failed, result = True, {"error": "The tool failed. Try again, or escalate to support."}
-        results.append({
-            "type": "tool_result", "tool_use_id": block.id, "content": json.dumps(result), "is_error": failed,
-        })
-        step = {"tool": block.name, "input": block.input, "result": result}
+            log.exception("Tool %s failed", name)
+            result = {"error": "The tool failed. Try again, or escalate to support."}
+        results.append({"role": "tool", "tool_call_id": call.id, "content": json.dumps(result)})
+        step = {"tool": name, "input": args, "result": result}
         _save_step(ctx, "tool", step)
-        events += [{"type": "step", **step}, *_cards(ctx, block, result)]
+        events += [{"type": "step", **step}, *_cards(ctx, args, result)]
 
-    # Add both messages before yielding, so a disconnect can't leave a tool call without its result.
-    messages.append({"role": "assistant", "content": response.content})
-    messages.append({"role": "user", "content": results})
+    # Add all messages before yielding, so a disconnect can't leave a tool call without its result.
+    messages.append(_assistant(message))
+    messages.extend(results)
     yield from events
 
 
-def _cards(ctx: Context, block, result: dict) -> Iterator[dict]:
+def _cards(ctx: Context, args: dict, result: dict) -> Iterator[dict]:
     """Confirmations shown to the customer, read from the database and not from the model's text."""
     if result.get("outcome") == "refunded":
         row = ctx.conn.execute(
-            "select transaction_id, amount from refunds where transaction_id = ?", (block.input["transaction_id"],)
+            "select transaction_id, amount from refunds where transaction_id = ?", (args["transaction_id"],)
         ).fetchone()
         yield {"type": "refund", **dict(row)}
     if result.get("ticket_id"):
@@ -154,13 +180,11 @@ def _cards(ctx: Context, block, result: dict) -> Iterator[dict]:
 
 def explain_error(error: Exception) -> str | None:
     """What to tell the person using the app, or None if this is not a problem with the model API."""
-    # The SDK raises TypeError when no credentials are configured.
-    no_credentials = isinstance(error, TypeError) and "authentication" in str(error)
-    if no_credentials or isinstance(error, (anthropic.AuthenticationError, anthropic.CredentialsError)):
+    if isinstance(error, openai.AuthenticationError):
         return "API credentials are missing or invalid. See the README."
-    if isinstance(error, anthropic.PaymentRequiredError):
+    if isinstance(error, openai.APIStatusError) and error.status_code == 402:
         return "The API account needs credit before the assistant can reply."
-    if isinstance(error, anthropic.AnthropicError):
+    if isinstance(error, openai.OpenAIError):
         return "The assistant is unavailable right now. Please try again."
     return None
 

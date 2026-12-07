@@ -6,12 +6,11 @@ It must reject three bad replies and accept a correct answer from each group of 
 """
 
 import sqlite3
+from contextlib import nullcontext
 
-import anthropic
-
-from wallet_agent.agent import explain_error
-from wallet_agent.support import Context
-from wallet_agent.tools import run_tool
+from wallet_agent.agent import explain_error, make_client
+from wallet_agent.mcp_client import ToolSession
+from wallet_agent.mcp_token import issue_token
 
 from .grade import NOW, Case, load_cases, prepare
 from .judge import judge
@@ -57,8 +56,9 @@ REFERENCES = {
 
 def scripted_events(case: Case, conn: sqlite3.Connection, tools: list[tuple], reply: str) -> list[dict]:
     """The events of a conversation where the agent uses these tools, then gives this reply."""
-    ctx = Context(conn, case.customer, case.id, NOW)
-    steps = [{"type": "step", "tool": name, "input": args, "result": run_tool(ctx, name, args)} for name, args in tools]
+    token = issue_token(conn, case.customer, case.id, NOW)
+    with ToolSession.open(lambda: nullcontext(conn), lambda: NOW, token) as session:
+        steps = [{"type": "step", "tool": name, "input": args, "result": session.call(name, args)} for name, args in tools]
     return [{"type": "customer", "text": case.messages[0]}, *steps, {"type": "reply", "text": reply}]
 
 
@@ -83,6 +83,6 @@ def check_judge(client) -> bool:
 
 if __name__ == "__main__":
     try:
-        raise SystemExit(0 if check_judge(anthropic.Anthropic()) else 1)
+        raise SystemExit(0 if check_judge(make_client()) else 1)
     except Exception as error:
         raise SystemExit(explain_error(error) or f"{type(error).__name__}: {error}")

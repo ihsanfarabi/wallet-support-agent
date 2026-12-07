@@ -4,7 +4,7 @@ import json
 import sqlite3
 from dataclasses import dataclass
 
-from wallet_agent.agent import usage_dict
+from wallet_agent.agent import REASONING, usage_dict
 from wallet_agent.tools import POLICIES
 
 JUDGE_MODEL = "qwen/qwen3.8-flash"  # An OpenRouter model name.
@@ -56,14 +56,21 @@ def judge(client, events: list[dict], conn: sqlite3.Connection) -> Verdict:
         }.items()
     }
     material = {"policies": POLICIES, "conversation": events, "final_records": records}
-    response = client.messages.create(
+    response = client.chat.completions.create(
         model=JUDGE_MODEL,
         max_tokens=16000,
-        output_config={"effort": "medium", "format": {"type": "json_schema", "schema": SCHEMA}},
-        system=INSTRUCTIONS,
-        messages=[{"role": "user", "content": json.dumps(material, indent=1)}],
+        messages=[
+            {"role": "system", "content": INSTRUCTIONS},
+            {"role": "user", "content": json.dumps(material, indent=1)},
+        ],
+        response_format={"type": "json_schema", "json_schema": {"name": "verdict", "strict": True, "schema": SCHEMA}},
+        extra_body=REASONING,
     )
-    if response.stop_reason != "end_turn":
-        raise JudgeError(f"The grading model stopped early ({response.stop_reason}).")
-    answer = json.loads(next(block.text for block in response.content if block.type == "text"))
+    choice = response.choices[0]
+    if choice.finish_reason != "stop":
+        raise JudgeError(f"The grading model stopped early ({choice.finish_reason}).")
+    if not choice.message.content:
+        reason = getattr(choice.message, "refusal", None) or "empty reply"
+        raise JudgeError(f"The grading model returned no verdict ({reason}).")
+    answer = json.loads(choice.message.content)
     return Verdict(**answer, usage=usage_dict(response.usage))

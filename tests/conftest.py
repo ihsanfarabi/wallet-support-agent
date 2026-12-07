@@ -1,8 +1,11 @@
+from contextlib import ExitStack, nullcontext
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from wallet_agent.db import connect
+from wallet_agent.mcp_client import ToolSession
+from wallet_agent.mcp_token import issue_token
 from wallet_agent.seed import seed
 from wallet_agent.support import Context
 
@@ -42,3 +45,13 @@ def add_tx(conn):
         )
 
     return add
+
+
+@pytest.fixture
+def tool_session(conn):
+    with ExitStack() as stack:
+        def make(customer="ava", conversation="c1"):
+            token = issue_token(conn, customer, conversation, NOW)
+            return stack.enter_context(ToolSession.open(lambda: nullcontext(conn), lambda: NOW, token))
+
+        yield make

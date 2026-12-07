@@ -1,11 +1,14 @@
-"""A stand-in for the Claude client that replays prepared responses."""
+"""A stand-in for the OpenRouter client that replays prepared responses."""
 
 import json
 from itertools import count
 
-import anthropic
 import httpx2
-from anthropic.types import Message, TextBlock, ToolUseBlock, Usage
+import openai
+from openai.types import CompletionUsage
+from openai.types.chat import ChatCompletion, ChatCompletionMessage, ChatCompletionMessageFunctionToolCall
+from openai.types.chat.chat_completion import Choice
+from openai.types.chat.chat_completion_message_function_tool_call import Function
 
 from evals.grade import load_cases
 
@@ -16,7 +19,7 @@ class FakeClient:
     def __init__(self, *responses):
         self.responses = list(responses)
         self.calls: list[dict] = []
-        self.messages = self
+        self.chat = self.completions = self
 
     def create(self, **request):
         self.calls.append({**request, "messages": list(request["messages"])})
@@ -26,33 +29,37 @@ class FakeClient:
         return response
 
 
-def _message(stop_reason, *content):
-    return Message.model_construct(
-        id="msg", type="message", role="assistant", model="fake", stop_reason=stop_reason, content=list(content),
-        usage=Usage.model_construct(
-            input_tokens=100, output_tokens=20, cache_read_input_tokens=0, cache_creation_input_tokens=0, cost=0.01
-        ),
+def _completion(finish_reason, content=None, tool_calls=None):
+    message = ChatCompletionMessage.model_construct(role="assistant", content=content, tool_calls=tool_calls)
+    return ChatCompletion.model_construct(
+        id="gen", object="chat.completion", created=0, model="fake",
+        choices=[Choice.model_construct(index=0, finish_reason=finish_reason, message=message)],
+        usage=CompletionUsage.model_construct(prompt_tokens=100, completion_tokens=20, total_tokens=120, cost=0.01),
     )
 
 
 def say(text):
-    return _message("end_turn", TextBlock.model_construct(type="text", text=text))
+    return _completion("stop", content=text)
 
 
 def use(*tools):
-    blocks = [
-        ToolUseBlock.model_construct(type="tool_use", id=f"tool_{next(_ids)}", name=name, input=args)
+    """Tool calls. Arguments given as a string are sent as they are, to imitate malformed JSON."""
+    calls = [
+        ChatCompletionMessageFunctionToolCall.model_construct(
+            id=f"tool_{next(_ids)}", type="function",
+            function=Function.model_construct(name=name, arguments=args if isinstance(args, str) else json.dumps(args)),
+        )
         for name, args in tools
     ]
-    return _message("tool_use", *blocks)
+    return _completion("tool_calls", tool_calls=calls)
 
 
 def stop(reason):
-    return _message(reason)
+    return _completion(reason)
 
 
 def api_error():
-    return anthropic.APIConnectionError(request=httpx2.Request("POST", "https://example.com"))
+    return openai.APIConnectionError(request=httpx2.Request("POST", "https://example.com"))
 
 
 def status_error(kind, status):
@@ -64,7 +71,7 @@ class AlwaysEscalate(FakeClient):
     """An agent that sends every customer to support staff."""
 
     def create(self, **request):
-        escalated = isinstance(request["messages"][-1]["content"], list)
+        escalated = request["messages"][-1]["role"] == "tool"
         self.responses = [say("Support will help you.") if escalated else use(("escalate", {"summary": "Help"}))]
         return super().create(**request)
 

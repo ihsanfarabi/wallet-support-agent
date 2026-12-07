@@ -9,14 +9,17 @@ POLICIES = {path.stem: path.read_text() for path in sorted((Path(__file__).paren
 
 def _tool(name: str, description: str, **properties: dict) -> dict:
     return {
-        "name": name,
-        "description": description,
-        "strict": True,
-        "input_schema": {
-            "type": "object",
-            "properties": properties,
-            "required": list(properties),
-            "additionalProperties": False,
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": description,
+            "strict": True,
+            "parameters": {
+                "type": "object",
+                "properties": properties,
+                "required": list(properties),
+                "additionalProperties": False,
+            },
         },
     }
 

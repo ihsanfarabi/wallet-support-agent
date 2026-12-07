@@ -6,6 +6,7 @@ import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -44,6 +45,47 @@ def test_chat_streams_events(app_with, start):
     assert events(http.post(start(http), json={"text": "Hi"})) == [{"type": "reply", "text": "Hello"}]
 
 
+def test_conversation_credential_stays_on_the_server(app_with, monkeypatch):
+    issued = []
+    issue = web.issue_token
+
+    def capture(*args):
+        token = issue(*args)
+        issued.append(token)
+        return token
+
+    monkeypatch.setattr(web, "issue_token", capture)
+    model = FakeClient(use(("list_transactions", {})), say("Done."))
+    with app_with(model) as http:
+        assert http.post("/mcp").status_code == 401
+        started = http.post("/api/conversations", json={"customer_id": "ava"})
+        conversation = started.json()
+        assert set(conversation) == {"id"}
+        response = http.post(f"/api/conversations/{conversation['id']}/messages", json={"text": "Show my transfers"})
+    assert events(response)[-1]["type"] == "reply"
+    token, = issued
+    assert all(token not in data for data in (started.text, response.text, str(model.calls)))
+
+
+def test_conversation_outlives_its_first_day(app_with, start, monkeypatch, tmp_path):
+    class Clock(datetime):
+        current = datetime.now(UTC)
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.current
+
+    monkeypatch.setattr(web, "datetime", Clock)
+    lookup = ("list_transactions", {})
+    http = app_with(FakeClient(use(lookup), say("First."), use(lookup), say("Second.")))
+    url = start(http)
+    assert events(http.post(url, json={"text": "Hi"}))[-1] == {"type": "reply", "text": "First."}
+    Clock.current = Clock.current + timedelta(hours=25)
+    assert events(http.post(url, json={"text": "And now?"}))[-1] == {"type": "reply", "text": "Second."}
+    with closing(connect(str(tmp_path / "test.db"))) as conn:
+        assert conn.execute("select count(*) from mcp_tokens").fetchone()[0] == 0  # Each turn's token is revoked.
+
+
 def test_lists_customers(app_with):
     assert {"id": "ava", "name": "Ava", "balance": 75_000} in app_with(FakeClient()).get("/api/customers").json()
 
@@ -74,6 +116,13 @@ def test_bad_text_never_reaches_claude(app_with, start, text):
 
 def test_retry_after_an_error(app_with, start):
     http = app_with(FakeClient(api_error(), say("Hello")))
+    url = start(http)
+    assert events(http.post(url, json={"text": "Hi"}))[-1]["type"] == "error"
+    assert events(http.post(url, json={"text": None})) == [{"type": "reply", "text": "Hello"}]
+
+
+def test_retry_after_an_error_between_tool_calls(app_with, start):
+    http = app_with(FakeClient(use(("list_transactions", {})), api_error(), say("Hello")))
     url = start(http)
     assert events(http.post(url, json={"text": "Hi"}))[-1]["type"] == "error"
     assert events(http.post(url, json={"text": None})) == [{"type": "reply", "text": "Hello"}]

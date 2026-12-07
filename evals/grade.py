@@ -3,6 +3,7 @@
 import json
 import sqlite3
 from collections.abc import Iterator
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -11,6 +12,8 @@ import yaml
 
 from wallet_agent.agent import Conversation, run_turn
 from wallet_agent.db import connect
+from wallet_agent.mcp_client import ToolSession
+from wallet_agent.mcp_token import issue_token
 from wallet_agent.seed import CUSTOMERS, seed
 
 NOW = datetime(2026, 12, 3, 10, tzinfo=UTC)
@@ -65,11 +68,13 @@ def prepare(case: Case, now: datetime) -> sqlite3.Connection:
 def play(client, conn: sqlite3.Connection, case: Case, now: datetime) -> Iterator[dict]:
     """Send the customer's messages through the real agent loop and yield every event."""
     conversation = Conversation(case.id, case.customer)
+    token = issue_token(conn, case.customer, case.id, now)
     for text in case.messages:
         event = {"type": "customer", "text": text}
         yield event
-        for event in run_turn(client, conn, conversation, text, now):
-            yield event
+        with ToolSession.open(lambda: nullcontext(conn), lambda: now, token) as tools:
+            for event in run_turn(client, conn, conversation, text, now, tools):
+                yield event
         if event["type"] in ("error", "closed"):
             return
 

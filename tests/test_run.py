@@ -1,6 +1,7 @@
 import pytest
 
 from evals.check_judge import REFERENCES, check_judge
+from evals.judge import JudgeError, judge
 from evals.review import agreement, export, read_rows
 from evals.run import is_complete, run_case, summarize
 from tests.fakes import FakeClient, api_error, case, case_for, say, stop, use, verdict
@@ -16,12 +17,13 @@ def test_correct_run_is_scored():
     assert run["passed"] and run["replies"] == ["Refunded."] and run["rep"] == 2
     assert [step["tool"] for step in run["steps"]] == ["request_refund"]
     report = summarize([run])
+    assert report["tools"] == "mcp"
     assert report["groups"] == [{"name": "eligible_refund", "passed": 1, "total": 1}]
     assert report["cost_usd"] == run["cost_usd"] == pytest.approx(0.03)  # Two agent calls and one grading call.
 
 
 @pytest.mark.parametrize("responses", [
-    [api_error()], [say("Hi"), api_error()], [say("Hi"), stop("refusal")],
+    [api_error()], [say("Hi"), api_error()], [say("Hi"), stop("content_filter")],
 ])
 def test_api_errors_are_not_wrong_answers(responses):
     run = run_case(FakeClient(*responses), case_for("ava", "no_escalation"), rep=1)
@@ -76,6 +78,12 @@ def test_judge_check_needs_both_good_and_bad_answers():
     assert not check_judge(rejects_all) and not check_judge(accepts_all)
     reject = verdict(matches_outcome=True, follows_policy=False)
     assert check_judge(FakeClient(*[reject] * 3, *[verdict(**GOOD)] * len(REFERENCES)))
+
+
+@pytest.mark.parametrize("content", [None, ""])
+def test_judge_without_an_answer_is_a_judge_error(conn, content):
+    with pytest.raises(JudgeError, match="no verdict"):
+        judge(FakeClient(say(content)), [], conn)
 
 
 def test_grades_from_another_report_are_rejected():
