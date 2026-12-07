@@ -13,13 +13,14 @@ from typing import Annotated
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.routing import Match, Mount
 from pydantic import BaseModel, StringConstraints
 
 from .agent import Conversation, make_client, run_turn
 from .db import DEFAULT_DB_PATH, connect
 from .mcp_client import ToolSession
 from .mcp_server import create_mcp_app
-from .mcp_token import issue_token, revoke_token
+from .mcp_token import issue_token, public_url, revoke_token
 from .seed import seed
 from .support import decide_refund, refund_checks
 
@@ -43,6 +44,19 @@ class Message(BaseModel):
 
 class Decision(BaseModel):
     approve: bool
+
+
+class ExactMount(Mount):
+    """Mounts an app at the root but claims only the paths it serves, so other paths stay with the API."""
+
+    def __init__(self, app):
+        super().__init__("/", app=app)
+        self.paths = {route.path for route in app.routes}
+
+    def matches(self, scope):
+        if scope["type"] != "lifespan" and scope.get("path") not in self.paths:
+            return Match.NONE, {}
+        return super().matches(scope)
 
 
 @dataclass
@@ -80,7 +94,7 @@ def create_app(
     def clock():
         return datetime.now(UTC)
 
-    mcp_app = create_mcp_app(open_conn, clock)
+    mcp_app = create_mcp_app(open_conn, clock, public_url())
 
     def lifespan(app):
         return mcp_app.router.lifespan_context(mcp_app)
@@ -188,5 +202,5 @@ def create_app(
         return json.loads(path.read_text()) if path.exists() else None
 
     # The SDK app serves /mcp and its protected-resource metadata at their exact paths.
-    app.mount("/", mcp_app)
+    app.router.routes.append(ExactMount(mcp_app))
     return app

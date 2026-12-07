@@ -25,6 +25,10 @@ async def _connect(open_conn: OpenConnection, clock: Clock, token: str):
         yield client
 
 
+class ToolError(ValueError):
+    """A wallet tool refused the call, for example over its arguments. Its message is meant for the model."""
+
+
 class ToolSession:
     def __init__(self, portal: BlockingPortal, client: ClientSession):
         self.portal = portal
@@ -47,7 +51,7 @@ class ToolSession:
     def call(self, name: str, args: dict) -> dict:
         result = self.portal.call(self.client.call_tool, name, args)
         if result.is_error:
-            raise ValueError(result.content[0].text)
+            raise ToolError(result.content[0].text)
         if result.structured_content is None:
             raise ValueError("The wallet tool returned no structured result.")
         return result.structured_content

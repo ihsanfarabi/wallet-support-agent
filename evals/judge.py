@@ -69,5 +69,8 @@ def judge(client, events: list[dict], conn: sqlite3.Connection) -> Verdict:
     choice = response.choices[0]
     if choice.finish_reason != "stop":
         raise JudgeError(f"The grading model stopped early ({choice.finish_reason}).")
+    if not choice.message.content:
+        reason = getattr(choice.message, "refusal", None) or "empty reply"
+        raise JudgeError(f"The grading model returned no verdict ({reason}).")
     answer = json.loads(choice.message.content)
     return Verdict(**answer, usage=usage_dict(response.usage))

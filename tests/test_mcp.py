@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import closing, nullcontext
 from datetime import timedelta
 
@@ -7,9 +8,51 @@ from fastapi.testclient import TestClient
 from evals.grade import grade_state, play, prepare
 from tests.conftest import NOW
 from tests.fakes import FakeClient, case, say, use
+from wallet_agent import mcp_token
+from wallet_agent.mcp_client import ToolSession
 from wallet_agent.mcp_server import create_mcp_app
 from wallet_agent.mcp_token import RESOURCE_URL, issue_token, token_hash
 from wallet_agent.tools import TOOLS
+from wallet_agent.web import create_app
+
+
+def _in_event_loop() -> bool:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
+
+
+def test_database_work_runs_off_the_event_loop(conn):
+    opened_in_loop = []
+
+    def open_conn():
+        opened_in_loop.append(_in_event_loop())
+        return nullcontext(conn)
+
+    token = issue_token(conn, "ava", "chat", NOW)
+    with ToolSession.open(open_conn, lambda: NOW, token) as wallet:
+        wallet.call("request_refund", {"transaction_id": "TRX-101"})
+    assert len(opened_in_loop) >= 2 and not any(opened_in_loop)  # Token checks and the tool call.
+
+
+def test_public_mcp_url_can_be_configured(tmp_path, monkeypatch, capsys):
+    url = "http://localhost:8001/mcp"
+    monkeypatch.setenv("WALLET_MCP_URL", url)
+    db = str(tmp_path / "wallet.db")
+    with TestClient(create_app(db, FakeClient(), str(tmp_path / "latest.json"))) as http:
+        assert http.get("/.well-known/oauth-protected-resource/mcp").json()["resource"] == url
+    monkeypatch.setattr("sys.argv", ["mcp_token", "ava", "--database", db])
+    mcp_token.main()
+    assert url in capsys.readouterr().out.splitlines()[-1]
+
+
+def test_mcp_mount_leaves_other_paths_to_the_api(tmp_path):
+    with TestClient(create_app(str(tmp_path / "wallet.db"), FakeClient(), str(tmp_path / "latest.json"))) as http:
+        assert http.get("/api/conversations").status_code == 405
+        assert http.get("/not-a-page").json() == {"detail": "Not Found"}
+        assert http.post("/mcp").status_code == 401
 
 
 @pytest.mark.parametrize("kind,status", [("missing", 401), ("unknown", 401), ("expired", 401),

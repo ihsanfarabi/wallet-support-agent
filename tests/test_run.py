@@ -1,6 +1,7 @@
 import pytest
 
 from evals.check_judge import REFERENCES, check_judge
+from evals.judge import JudgeError, judge
 from evals.review import agreement, export, read_rows
 from evals.run import is_complete, run_case, summarize
 from tests.fakes import FakeClient, api_error, case, case_for, say, stop, use, verdict
@@ -77,6 +78,12 @@ def test_judge_check_needs_both_good_and_bad_answers():
     assert not check_judge(rejects_all) and not check_judge(accepts_all)
     reject = verdict(matches_outcome=True, follows_policy=False)
     assert check_judge(FakeClient(*[reject] * 3, *[verdict(**GOOD)] * len(REFERENCES)))
+
+
+@pytest.mark.parametrize("content", [None, ""])
+def test_judge_without_an_answer_is_a_judge_error(conn, content):
+    with pytest.raises(JudgeError, match="no verdict"):
+        judge(FakeClient(say(content)), [], conn)
 
 
 def test_grades_from_another_report_are_rejected():

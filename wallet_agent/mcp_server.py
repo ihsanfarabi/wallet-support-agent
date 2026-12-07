@@ -6,6 +6,7 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager
 from datetime import datetime
 
+import anyio
 from jsonschema import Draft202012Validator
 from mcp.server import Server
 from mcp.server.auth.middleware.auth_context import get_access_token
@@ -33,12 +34,16 @@ class WalletVerifier:
         self.clock = clock
         self.resource_url = resource_url
 
-    async def verify_token(self, token: str) -> AccessToken | None:
+    def _find(self, token: str) -> sqlite3.Row | None:
         with self.open_conn() as conn:
-            row = conn.execute(
+            return conn.execute(
                 "select * from mcp_tokens where token_hash = ? and expires_at > ?",
                 (token_hash(token), self.clock().timestamp()),
             ).fetchone()
+
+    async def verify_token(self, token: str) -> AccessToken | None:
+        # SQLite blocks, so database work stays off the event loop that serves other requests.
+        row = await anyio.to_thread.run_sync(self._find, token)
         if row is None:
             return None
         # SQLite checks expiry against the same clock used for the wallet or replay.
@@ -64,12 +69,14 @@ def create_mcp_app(open_conn: OpenConnection, clock: Clock, resource_url: str = 
         args = params.arguments or {}
         if error := next(validator.iter_errors(args), None):
             return tool_error(error.message)
-        with open_conn() as conn:
-            context = Context(conn, identity.subject, identity.client_id, clock())
-            try:
-                result = run_tool(context, params.name, args)
-            except ValueError as error:
-                return tool_error(str(error))
+        def run() -> dict:
+            with open_conn() as conn:
+                return run_tool(Context(conn, identity.subject, identity.client_id, clock()), params.name, args)
+
+        try:
+            result = await anyio.to_thread.run_sync(run)
+        except ValueError as error:
+            return tool_error(str(error))
         return CallToolResult(structured_content=result, content=[TextContent(type="text", text=json.dumps(result))])
 
     server = Server("wallet-support", on_list_tools=list_tools, on_call_tool=call_tool)

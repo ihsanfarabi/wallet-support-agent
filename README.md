@@ -107,7 +107,7 @@ Start the wallet app, then issue a 24-hour token for a sample customer from the 
 uv run python -m wallet_agent.mcp_token ava
 ```
 
-Run the printed `claude mcp add` command locally. It registers `http://localhost:8000/mcp` with the bearer token. Ask Claude to list Ava’s recent transactions. Ava can see TRX-101 and TRX-102. Looking up Ethan’s TRX-201 returns `not_found`. Each CLI token starts a separate conversation for support tickets. Resetting the sample accounts revokes all tokens.
+Run the printed `claude mcp add` command locally. It registers `http://localhost:8000/mcp` with the bearer token. If the app runs on another host or port, set `WALLET_MCP_URL` (for example `http://localhost:8001/mcp`) for both the server and this command. Ask Claude to list Ava’s recent transactions. Ava can see TRX-101 and TRX-102. Looking up Ethan’s TRX-201 returns `not_found`. Each CLI token starts a separate conversation for support tickets. Resetting the sample accounts revokes all tokens.
 
 ### Local checks
 

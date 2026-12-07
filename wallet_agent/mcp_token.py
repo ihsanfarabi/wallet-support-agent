@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import os
 import secrets
 import shlex
 import sqlite3
@@ -12,6 +13,11 @@ from datetime import UTC, datetime, timedelta
 from .db import DEFAULT_DB_PATH, connect
 
 RESOURCE_URL = "http://localhost:8000/mcp"
+
+
+def public_url() -> str:
+    """The address external MCP clients use. Set WALLET_MCP_URL when the app runs on another host or port."""
+    return os.environ.get("WALLET_MCP_URL", RESOURCE_URL)
 
 
 def token_hash(token: str) -> str:
@@ -42,7 +48,7 @@ def main() -> None:
             parser.error("Unknown customer. Start the wallet app to create the sample accounts.")
         token = issue_token(conn, args.customer, uuid.uuid4().hex, datetime.now(UTC))
     print(token)
-    print(shlex.join(["claude", "mcp", "add", "--transport", "http", "wallet", RESOURCE_URL,
+    print(shlex.join(["claude", "mcp", "add", "--transport", "http", "wallet", public_url(),
                       "--header", f"Authorization: Bearer {token}"]))
 
 

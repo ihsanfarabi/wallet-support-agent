@@ -48,16 +48,17 @@ def test_parallel_results_share_one_message(turn):
     assert [c["id"] for c in messages[-3]["tool_calls"]] == [m["tool_call_id"] for m in messages[-2:]]
 
 
-def test_tool_failure_is_returned_to_the_model(turn):
+def test_tool_failure_is_returned_to_the_model(turn, caplog):
     client = FakeClient(use(("missing_tool", {})), say("Sorry"))
     turn(client, "Hi")
-    assert "error" in json.loads(client.calls[1]["messages"][-1]["content"])
+    assert json.loads(client.calls[1]["messages"][-1]["content"]) == {"error": "Unknown tool: missing_tool"}
+    assert not caplog.records  # The model's mistake is not a crash to log.
 
 
 def test_malformed_arguments_are_returned_to_the_model(turn, conn):
     client = FakeClient(use(("request_refund", "{not json")), say("Sorry"))
     events = turn(client, "Refund me")
-    assert events[0]["input"] == {} and "error" in events[0]["result"]
+    assert events[0]["input"] == {} and "transaction_id" in events[0]["result"]["error"]
     assert conn.execute("select count(*) from refunds").fetchone()[0] == 0
 
 

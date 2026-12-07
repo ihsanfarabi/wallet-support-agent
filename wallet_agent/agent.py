@@ -11,7 +11,7 @@ from datetime import datetime
 
 import openai
 
-from .mcp_client import ToolSession
+from .mcp_client import ToolError, ToolSession
 from .support import Context
 
 MODEL = "deepseek/deepseek-v4.1-flash-1017"  # An OpenRouter model name.
@@ -149,6 +149,8 @@ def _run_tools(ctx: Context, messages: list, message, tools: ToolSession) -> Ite
         name, args = call.function.name, _arguments(call)
         try:
             result = tools.call(name, args)
+        except ToolError as error:
+            result = {"error": str(error)}
         except Exception:
             log.exception("Tool %s failed", name)
             result = {"error": "The tool failed. Try again, or escalate to support."}
