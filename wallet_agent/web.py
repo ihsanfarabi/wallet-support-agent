@@ -6,7 +6,7 @@ import threading
 import uuid
 from contextlib import closing
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated
 
@@ -19,11 +19,14 @@ from .agent import Conversation, make_client, run_turn
 from .db import DEFAULT_DB_PATH, connect
 from .mcp_client import ToolSession
 from .mcp_server import create_mcp_app
-from .mcp_token import issue_token
+from .mcp_token import issue_token, revoke_token
 from .seed import seed
 from .support import decide_refund, refund_checks
 
 log = logging.getLogger(__name__)
+
+# Each turn gets its own token, revoked when the turn ends, so a chat left open never outlives its credential.
+TURN_TOKEN_TTL = timedelta(hours=1)
 
 # Built from web/ with `npm run build`.
 STATIC = Path(__file__).parent / "static"
@@ -45,7 +48,6 @@ class Decision(BaseModel):
 @dataclass
 class Session:
     conversation: Conversation
-    token: str = field(repr=False)
     working: threading.Lock = field(default_factory=threading.Lock)
 
 
@@ -110,9 +112,7 @@ def create_app(
         if body.customer_id not in {customer["id"] for customer in customers()}:
             raise HTTPException(404, "Unknown customer.")
         conversation = Conversation(uuid.uuid4().hex, body.customer_id)
-        with open_conn() as conn:
-            token = issue_token(conn, conversation.customer_id, conversation.id, clock())
-        sessions[conversation.id] = Session(conversation, token)
+        sessions[conversation.id] = Session(conversation)
         return {"id": conversation.id}
 
     @app.post("/api/conversations/{id}/messages")
@@ -136,17 +136,27 @@ def create_app(
         events: queue.Queue[dict | None] = queue.Queue()
 
         def work():
+            conversation = session.conversation
+            token = None
             try:
                 now = datetime.now(UTC)
-                with open_conn() as conn, ToolSession.open(open_conn, clock, session.token) as tools:
-                    for event in run_turn(client, conn, session.conversation, body.text, now, tools):
-                        events.put(event)
-                        if decision := _decision(conn, session.conversation.customer_id, event, now):
-                            events.put(decision)
+                with open_conn() as conn:
+                    token = issue_token(conn, conversation.customer_id, conversation.id, now, TURN_TOKEN_TTL)
+                    with ToolSession.open(open_conn, clock, token) as tools:
+                        for event in run_turn(client, conn, conversation, body.text, now, tools):
+                            events.put(event)
+                            if decision := _decision(conn, conversation.customer_id, event, now):
+                                events.put(decision)
             except Exception:
                 log.exception("The turn failed")
                 events.put({"type": "error", "message": "Something went wrong. Please try again."})
             finally:
+                try:
+                    if token:
+                        with open_conn() as conn:
+                            revoke_token(conn, token)
+                except Exception:
+                    log.exception("Could not revoke the turn's token")  # It still expires after TURN_TOKEN_TTL.
                 session.working.release()
                 events.put(None)
 

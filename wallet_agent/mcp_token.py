@@ -28,6 +28,10 @@ def issue_token(conn: sqlite3.Connection, customer_id: str, conversation_id: str
     return token
 
 
+def revoke_token(conn: sqlite3.Connection, token: str) -> None:
+    conn.execute("delete from mcp_tokens where token_hash = ?", (token_hash(token),))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("customer")

@@ -66,7 +66,7 @@ flowchart LR
     Rules --> DB[(SQLite)]
 ```
 
-- **Account access.** FastAPI issues a bearer token for the selected customer and conversation and keeps it on the server. The agent calls the five wallet tools over authenticated MCP. On every request, the server checks the token against its hash in SQLite, checks its expiry and scope, and takes the customer and conversation from that record. Tool arguments must match the published schema. [MCP server](wallet_agent/mcp_server.py) · [Tool definitions](wallet_agent/tools.py)
+- **Account access.** For each turn, FastAPI issues a one-hour bearer token for the selected customer and conversation, keeps it on the server, and revokes it when the turn ends. The agent calls the five wallet tools over authenticated MCP. On every request, the server checks the token against its hash in SQLite, checks its expiry and scope, and takes the customer and conversation from that record. Tool arguments must match the published schema. [MCP server](wallet_agent/mcp_server.py) · [Tool definitions](wallet_agent/tools.py)
 - **Payment rules.** The backend checks ownership, transfer status, balance deduction, and previous refunds. A qualifying transfer above $1,000.00 or older than 30 days needs staff approval. The refund record and balance change are written in one database transaction. A unique constraint allows one refund per transfer. [Refund logic](wallet_agent/support.py) · [Database schema](wallet_agent/db.py)
 - **Customer confirmation.** The chat shows the transaction, amount, and checks behind a decision. Refund and ticket confirmations use database records. The agent's written explanation appears alongside them. [Web API](wallet_agent/web.py) · [Decision receipt](web/src/Slip.tsx)
 

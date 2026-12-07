@@ -6,6 +6,7 @@ import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -64,6 +65,25 @@ def test_conversation_credential_stays_on_the_server(app_with, monkeypatch):
     assert events(response)[-1]["type"] == "reply"
     token, = issued
     assert all(token not in data for data in (started.text, response.text, str(model.calls)))
+
+
+def test_conversation_outlives_its_first_day(app_with, start, monkeypatch, tmp_path):
+    class Clock(datetime):
+        current = datetime.now(UTC)
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.current
+
+    monkeypatch.setattr(web, "datetime", Clock)
+    lookup = ("list_transactions", {})
+    http = app_with(FakeClient(use(lookup), say("First."), use(lookup), say("Second.")))
+    url = start(http)
+    assert events(http.post(url, json={"text": "Hi"}))[-1] == {"type": "reply", "text": "First."}
+    Clock.current = Clock.current + timedelta(hours=25)
+    assert events(http.post(url, json={"text": "And now?"}))[-1] == {"type": "reply", "text": "Second."}
+    with closing(connect(str(tmp_path / "test.db"))) as conn:
+        assert conn.execute("select count(*) from mcp_tokens").fetchone()[0] == 0  # Each turn's token is revoked.
 
 
 def test_lists_customers(app_with):
