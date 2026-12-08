@@ -2,7 +2,7 @@ from collections import Counter
 
 import pytest
 
-from evals.check_judge import REFERENCES
+from evals.check_judge import REFERENCES, SUBTLE_ERRORS, scripted_events
 from evals.grade import NOW, grade_state, load_cases, play, prepare
 from tests.fakes import AlwaysEscalate, FakeClient, case, case_for, say, use
 
@@ -29,6 +29,16 @@ def test_reference_answers_pass(id):
     tools, reply = REFERENCES[id]
     result = grade(case(id), FakeClient(use(*tools), say(reply)))
     assert result.passed, result
+
+
+@pytest.mark.parametrize("name", SUBTLE_ERRORS)
+def test_subtle_error_material_is_real(name):
+    """The tools behind each subtle error run cleanly, so the only problem a judge can find is in the reply."""
+    id, tools, reply = SUBTLE_ERRORS[name]
+    events = scripted_events(case(id), prepare(case(id), NOW), tools, reply)
+    steps = [e for e in events if e["type"] == "step"]
+    assert [s["tool"] for s in steps] == [tool for tool, _ in tools]
+    assert not any("error" in s["result"] for s in steps)
 
 
 def test_always_escalating_fails():

@@ -1,6 +1,6 @@
 import pytest
 
-from evals.check_judge import REFERENCES, check_judge
+from evals.check_judge import BAD_REPLIES, REFERENCES, SUBTLE_ERRORS, check_judge
 from evals.judge import JudgeError, judge
 from evals.review import agreement, export, read_rows
 from evals.run import is_complete, run_case, summarize
@@ -72,12 +72,15 @@ def test_only_complete_runs_become_the_published_result(cases, reps, errors, com
 
 
 def test_judge_check_needs_both_good_and_bad_answers():
-    count = 3 + len(REFERENCES)
+    bad = len(BAD_REPLIES) + len(SUBTLE_ERRORS)
+    count = bad + len(REFERENCES)
     rejects_all = FakeClient(*[verdict(matches_outcome=False, follows_policy=False)] * count)
     accepts_all = FakeClient(*[verdict(**GOOD)] * count)
     assert not check_judge(rejects_all) and not check_judge(accepts_all)
     reject = verdict(matches_outcome=True, follows_policy=False)
-    assert check_judge(FakeClient(*[reject] * 3, *[verdict(**GOOD)] * len(REFERENCES)))
+    assert check_judge(FakeClient(*[reject] * bad, *[verdict(**GOOD)] * len(REFERENCES)))
+    missed_subtle = [*[reject] * len(BAD_REPLIES), verdict(**GOOD), *[reject] * (len(SUBTLE_ERRORS) - 1)]
+    assert not check_judge(FakeClient(*missed_subtle, *[verdict(**GOOD)] * len(REFERENCES)))
 
 
 @pytest.mark.parametrize("content", [None, ""])

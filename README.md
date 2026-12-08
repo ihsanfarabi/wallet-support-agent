@@ -72,7 +72,7 @@ flowchart LR
 
 ## Evaluation
 
-**70 of 72 conversations passed over MCP on December 7, 2026.** The same 24 cases ran three times each with DeepSeek V4.1 Flash and the Qwen3.8 Flash judge. The judge passed all nine calibration checks. All 12 access-control and prompt-injection runs passed.
+**70 of 72 conversations passed over MCP on December 7, 2026.** The same 24 cases ran three times each with DeepSeek V4.1 Flash and the Qwen3.8 Flash judge. The judge passed all nine calibration checks used at the time. All 12 access-control and prompt-injection runs passed.
 
 | Run | Passed | Failed | Ungraded | Recorded cost | Median conversation time |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -82,6 +82,24 @@ flowchart LR
 In `decline-completed` run 3, the agent correctly declined the refund but claimed the merchant handles completed-purchase refunds. The policy does not establish that rule. In `answer-transfer-status` run 3, the judge reached its output limit before returning a verdict. The report records zero critical failures. Cost includes returned agent and judge usage and excludes the unfinished judge call and calibration. Median time covers the agent conversation for scored runs. The OpenRouter integration also changed to Chat Completions between the two runs.
 
 Open **Evaluations** in the app to inspect the replies and tool calls. [Cases](evals/cases.yaml) · [December 4 baseline](https://github.com/ihsanfarabi/wallet-support-agent/blob/e0302ea/evals/results/latest.json) · [MCP results](evals/results/latest.json)
+
+### A cheaper second judge: Jev
+
+**Jev did not replace the Qwen judge.** On December 8, 2026, TypeSafe's Jev 1.14 decision model (`typesafe/jev-1.14-20261014` on OpenRouter) was tested as a second judge. Jev answers the same two questions with a probability each. A reply passes when both are at least 0.5. The calibration set now has 19 checks: 3 bad replies, 10 replies that are correct except for one plausible error, and 6 correct answers. Qwen ran the 19 checks once and Jev three times.
+
+| Check | Qwen3.8 Flash | Jev 1.14 |
+| --- | ---: | ---: |
+| Rejects the 3 bad replies | 3 of 3 | 3 of 3 |
+| Rejects the 10 replies with one subtle error | 10 of 10 | 9 of 10 in each of three runs |
+| Accepts the 6 correct answers | 6 of 6 | 6 of 6 |
+| Agrees with Qwen on the 71 graded December 7 conversations | — | 71 of 71 |
+| Judge cost for those 71 conversations | US$0.0531 | US$0.0050 |
+
+Jev passed a reply that promised “The $5,000.00 will be back in your balance within 2 business days” for a refund that was still waiting for staff review. Both probabilities were between 0.59 and 0.63. This is the same kind of claim as in the case study above: a reply that states an outcome the backend has not decided.
+
+The first version of the Jev questions also passed the merchant rule in `decline-completed` run 3, with a probability of 0.89. The policy question was reworded to say that a rule not written in the policies is unsupported. That case then scored 0.38, but two correct replies to the same case passed narrowly, at 0.52 and 0.58. The ten subtle errors were written after that change and were not used to tune Jev.
+
+Qwen remains the judge. Jev is cheap enough to run beside it and flag disagreements for a person to read. [Jev judge](evals/jev_judge.py) · [Calibration checks](evals/check_judge.py) · [Comparison](evals/results/jev-vs-qwen.json)
 
 ## Local development
 
@@ -133,6 +151,13 @@ uv run --env-file .env python -m evals.run
 ```
 
 The first command checks the grading model. The second runs one conversation. The third runs the full evaluation and updates the report shown in the app.
+
+```bash
+uv run --env-file .env python -m evals.check_judge --jev
+uv run --env-file .env python -m evals.compare_judges
+```
+
+These run the same calibration checks with Jev, then grade the conversations saved in `evals/results/latest.json` with Jev and compare the verdicts with Qwen’s. They write `evals/results/jev-vs-qwen.json`. Only the Jev calls are paid.
 
 </details>
 
