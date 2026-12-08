@@ -7,3 +7,7 @@ __pycache__/
 evals/results/runs/
 evals/results/review.csv
 node_modules/
+.claude/
+docs/superpowers/
+.DS_Store
+*.swp
