@@ -34,3 +34,14 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+
+  docker:
+    name: Docker image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build -t wallet-support-agent .
+      - name: Start the image and load the chat page
+        run: |
+          docker run -d --name app -p 8000:8000 wallet-support-agent
+          curl --fail --silent --show-error --retry 15 --retry-all-errors --retry-delay 1 http://localhost:8000/ > /dev/null
