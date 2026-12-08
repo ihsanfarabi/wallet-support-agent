@@ -1,0 +1,7 @@
+# Send only what the image needs. This also keeps .env and local data out of builds.
+*
+!pyproject.toml
+!uv.lock
+!wallet_agent
+!evals/results/latest.json
+**/__pycache__

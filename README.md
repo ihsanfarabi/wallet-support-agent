@@ -123,6 +123,13 @@ Start the application from the repository root, then open [localhost:8000](http:
 uv run --env-file .env uvicorn wallet_agent.web:create_app --factory
 ```
 
+To run it in Docker instead, build the image and pass the same `.env` file. The container creates fresh sample accounts on start, and its database is removed with the container.
+
+```bash
+docker build -t wallet-support-agent .
+docker run --rm --env-file .env -p 8000:8000 wallet-support-agent
+```
+
 The local environment stores synthetic USD balances and transaction amounts as integer cents in `wallet-usd.db`. Starting the app creates the USD sample accounts. Earlier installations keep their original `demo.db`. The account selector and staff view are open to anyone with access to the app. The staff queue displays refund reviews. Other support tickets are stored in SQLite. Chat history ends when the server stops. Balances, refunds, tickets, and agent steps persist.
 
 ### Use the tools from Claude Code
