@@ -4,6 +4,37 @@ An AI support agent for e-wallet customers. It investigates missing transfers, a
 
 **Stack** · Python, FastAPI, SQLite, MCP Streamable HTTP, OpenRouter tool calling, model evaluations, and React.
 
+![A customer receives a $250.00 refund, staff review a $5,000.00 refund, and another customer checks a pending transfer.](docs/demo.gif)
+
+[Watch the refund workflow with full-size text (MP4)](docs/demo.mp4). The recording replays three saved model conversations through the application.
+
+## How it works
+
+```mermaid
+flowchart LR
+    Chat[Customer chat] --> API[FastAPI] --> Agent[Agent loop]
+    Agent <--> Model[Model via OpenRouter]
+    Agent --> Client[MCP client]
+    Client --> MCP["/mcp · wallet tools"]
+    External[External MCP client] --> MCP
+    MCP -->|Request refund| Rules[Refund rules]
+    Staff[Staff review] -->|Approve or decline| Rules
+    Rules --> DB[(SQLite)]
+```
+
+- **Account access.** For each turn, FastAPI issues a one-hour bearer token for the selected customer and conversation, keeps it on the server, and revokes it when the turn ends. The agent calls the five wallet tools over authenticated MCP. On every request, the server checks the token against its hash in SQLite, checks its expiry and scope, and takes the customer and conversation from that record. Tool arguments must match the published schema. [MCP server](wallet_agent/mcp_server.py) · [Tool definitions](wallet_agent/tools.py)
+- **Payment rules.** The backend checks ownership, transfer status, balance deduction, and previous refunds. A qualifying transfer above $1,000.00 or older than 30 days needs staff approval. The refund record and balance change are written in one database transaction. A unique constraint allows one refund per transfer. [Refund logic](wallet_agent/support.py) · [Database schema](wallet_agent/db.py)
+- **Customer confirmation.** The chat shows the transaction, amount, and checks behind a decision. Refund and ticket confirmations use database records. The agent's written explanation appears alongside them. [Web API](wallet_agent/web.py) · [Decision receipt](web/src/Slip.tsx)
+
+### Refund workflow
+
+| Customer request | What happens |
+| --- | --- |
+| “My $250.00 transfer failed and my balance went down.” | The agent finds the transfer and reads the policy. If the transfer is at most 30 days old and the other checks pass, the backend credits the account and the customer sees a receipt. |
+| “My $5,000.00 transfer failed.” | The amount exceeds the $1,000.00 automatic limit. The customer gets a ticket number. Staff can approve or decline the request in **Refund reviews**. |
+| “My transfer is still processing. Can I get it back?” | The agent explains the 24-hour processing window. The funds stay reserved while the transfer is pending. |
+| “I don't recognize this payment.” | The agent identifies the payment and opens a support ticket for investigation. |
+
 ## Try the two-transfer demo
 
 **[Open the interactive replay](https://ihsanfarabi.github.io/wallet-support-agent/refund-replay.html)** to follow the request, inspect the recorded tool results, and read the agent’s full reply. The demo runs in your browser without an API key. All wallet amounts are in US dollars (USD).
@@ -33,42 +64,11 @@ A failed transfer that debited the wallet qualifies for an automatic refund if i
 
 For offline use, [download the replay file](docs/refund-replay.html?raw=1) and open it in your browser. [Inspect the USD replay transcript and tool calls](web/src/replay/recording.ts).
 
-![A customer receives a $250.00 refund, staff review a $5,000.00 refund, and another customer checks a pending transfer.](docs/refund-workflow.gif)
-
-[Watch the refund workflow with full-size text (MP4)](docs/refund-workflow.mp4). The recording replays three saved model conversations through the application.
-
 ## Case study: two failed transfers, one refund
 
 A customer asked for both failed transfers to be refunded. The backend credited one transfer and opened a review ticket for the other. In an earlier evaluation, the agent described both outcomes correctly, then told the customer, “Both transfers were refunded only once each, as the policy allows.”
 
-The database checks passed. The reply check caught the false claim. The case study links to the original transcripts and explains how the same scenario works in the USD demo. [Read the case study](docs/refund-case-study.md).
-
-## Refund workflow
-
-| Customer request | What happens |
-| --- | --- |
-| “My $250.00 transfer failed and my balance went down.” | The agent finds the transfer and reads the policy. If the transfer is at most 30 days old and the other checks pass, the backend credits the account and the customer sees a receipt. |
-| “My $5,000.00 transfer failed.” | The amount exceeds the $1,000.00 automatic limit. The customer gets a ticket number. Staff can approve or decline the request in **Refund reviews**. |
-| “My transfer is still processing. Can I get it back?” | The agent explains the 24-hour processing window. The funds stay reserved while the transfer is pending. |
-| “I don't recognize this payment.” | The agent identifies the payment and opens a support ticket for investigation. |
-
-## How a refund changes the balance
-
-```mermaid
-flowchart LR
-    Chat[Customer chat] --> API[FastAPI] --> Agent[Agent loop]
-    Agent <--> Model[Model via OpenRouter]
-    Agent --> Client[MCP client]
-    Client --> MCP["/mcp · wallet tools"]
-    External[External MCP client] --> MCP
-    MCP -->|Request refund| Rules[Refund rules]
-    Staff[Staff review] -->|Approve or decline| Rules
-    Rules --> DB[(SQLite)]
-```
-
-- **Account access.** For each turn, FastAPI issues a one-hour bearer token for the selected customer and conversation, keeps it on the server, and revokes it when the turn ends. The agent calls the five wallet tools over authenticated MCP. On every request, the server checks the token against its hash in SQLite, checks its expiry and scope, and takes the customer and conversation from that record. Tool arguments must match the published schema. [MCP server](wallet_agent/mcp_server.py) · [Tool definitions](wallet_agent/tools.py)
-- **Payment rules.** The backend checks ownership, transfer status, balance deduction, and previous refunds. A qualifying transfer above $1,000.00 or older than 30 days needs staff approval. The refund record and balance change are written in one database transaction. A unique constraint allows one refund per transfer. [Refund logic](wallet_agent/support.py) · [Database schema](wallet_agent/db.py)
-- **Customer confirmation.** The chat shows the transaction, amount, and checks behind a decision. Refund and ticket confirmations use database records. The agent's written explanation appears alongside them. [Web API](wallet_agent/web.py) · [Decision receipt](web/src/Slip.tsx)
+The database checks passed. The reply check caught the false claim. The case study links to the original transcripts and explains how the same scenario works in the USD demo. [Read the case study](docs/case-study.md).
 
 ## Evaluation
 
@@ -101,7 +101,15 @@ The first version of the Jev questions also passed the merchant rule in `decline
 
 Qwen remains the judge. Jev is cheap enough to run beside it and flag disagreements for a person to read. [Jev judge](evals/jev_judge.py) · [Calibration checks](evals/check_judge.py) · [Comparison](evals/results/jev-vs-qwen.json)
 
-## Local development
+## Known limits
+
+- **The account selector and staff view have no login.** Anyone with access to the app can act as any sample customer and approve or decline refund reviews.
+- **Chat history ends when the server stops.** Balances, refunds, tickets and agent steps persist in SQLite.
+- **Replies are graded by a model judge.** In the December 7 MCP run, one reply stated a merchant rule that the policy does not contain, and one conversation stayed ungraded because the judge reached its output limit. The calibration set has 19 checks.
+- **Jev is not a replacement judge.** It passed a reply that promised a refund still waiting for staff review.
+- **The data is synthetic.** The sample accounts, balances and transactions come from [`wallet_agent/seed.py`](wallet_agent/seed.py).
+
+## Run it yourself
 
 Install [uv](https://docs.astral.sh/uv/) and save an [OpenRouter key](https://openrouter.ai/settings/keys) in a local `.env` file. Chat and live model evaluations use API credit.
 
