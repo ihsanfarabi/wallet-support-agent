@@ -5,9 +5,9 @@ import sqlite3
 import time
 from contextlib import closing, nullcontext
 from dataclasses import asdict
+from pathlib import Path
 from statistics import median
 from tempfile import NamedTemporaryFile
-from pathlib import Path
 
 import httpx2
 
