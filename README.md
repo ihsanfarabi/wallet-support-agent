@@ -37,7 +37,7 @@ flowchart LR
 
 ## Try the two-transfer demo
 
-**[Open the interactive replay](https://ihsanfarabi.github.io/wallet-support-agent/refund-replay.html)** to follow the request, inspect the recorded tool results, and read the agent’s full reply. The demo runs in your browser without an API key. All wallet amounts are in US dollars (USD).
+**[Open the interactive replay](https://ihsanfarabi.github.io/wallet-support-agent/refund-replay.html)** to follow the request, inspect the recorded tool results, and read the agent’s full reply. The demo runs in your browser without an API key. The demo uses US dollars and international accounts so reviewers outside Indonesia can follow the amounts.
 
 A customer asks, “Two of my transfers failed. I want both refunded.” Both payments left the wallet yesterday. Which amount returns to the balance immediately? Open the policy, then pick either transfer to inspect its recorded outcome.
 
@@ -104,7 +104,7 @@ Qwen remains the judge. Jev is cheap enough to run beside it and flag disagreeme
 ## Known limits
 
 - **The account selector and staff view have no login.** Anyone with access to the app can act as any sample customer and approve or decline refund reviews.
-- **Chat history ends when the server stops.** Balances, refunds, tickets and agent steps persist in SQLite.
+- **Chat history ends when the server stops.** The server keeps conversations in process memory until it stops, including inactive conversations. Balances, refunds, tickets and agent steps persist in SQLite.
 - **Replies are graded by a model judge.** In the December 7 MCP run, one reply stated a merchant rule that the policy does not contain, and one conversation stayed ungraded because the judge reached its output limit. The calibration set has 19 checks.
 - **Jev is not a replacement judge.** It passed a reply that promised a refund still waiting for staff review.
 - **The data is synthetic.** The sample accounts, balances and transactions come from [`wallet_agent/seed.py`](wallet_agent/seed.py).
