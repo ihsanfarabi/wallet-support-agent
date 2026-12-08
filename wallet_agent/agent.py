@@ -172,9 +172,11 @@ def _cards(ctx: Context, args: dict, result: dict) -> Iterator[dict]:
             "select transaction_id, amount from refunds where transaction_id = ?", (args["transaction_id"],)
         ).fetchone()
         yield {"type": "refund", **dict(row)}
-    if result.get("ticket_id"):
-        row = ctx.conn.execute("select id from tickets where conversation_id = ?", (ctx.conversation_id,)).fetchone()
-        if row:  # A refund under review can belong to an earlier conversation's ticket.
+    if ticket_id := result.get("ticket_id"):
+        row = ctx.conn.execute(
+            "select id from tickets where id = ? and conversation_id = ?", (ticket_id, ctx.conversation_id)
+        ).fetchone()
+        if row:  # A refund under review can belong to an earlier conversation's ticket, which is not new here.
             yield {"type": "ticket", "ticket_id": row["id"]}
 
 

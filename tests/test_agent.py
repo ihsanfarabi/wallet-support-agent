@@ -118,6 +118,17 @@ def test_ticket_from_another_conversation_is_not_shown_as_new(conn, tool_session
         assert [e["type"] for e in events] == types
 
 
+def test_ticket_card_matches_the_ticket_the_tool_returned(conn, tool_session):
+    ask = use(("request_refund", {"transaction_id": "TRX-201"}))
+    list(run_turn(FakeClient(ask, say("In review.")), conn, Conversation("c1", "ethan"), "Refund me", NOW,
+                  tool_session("ethan", "c1")))
+    # c2 has its own ticket, but the refund is under review in c1's ticket, so only c2's escalation gets a card.
+    client = FakeClient(use(("escalate", {"summary": "Help"})), ask, say("In review."))
+    events = list(run_turn(client, conn, Conversation("c2", "ethan"), "Refund me", NOW, tool_session("ethan", "c2")))
+    assert [e["type"] for e in events] == ["step", "ticket", "step", "reply"]
+    assert events[1]["ticket_id"] == events[0]["result"]["ticket_id"]
+
+
 def test_client_never_sends_an_openai_key_to_openrouter(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "real-openai-key")
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
