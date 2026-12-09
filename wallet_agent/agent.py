@@ -14,7 +14,9 @@ import openai
 from .mcp_client import ToolError, ToolSession
 from .support import Context
 
-MODEL = "deepseek/deepseek-v4.1-flash-1017"  # An OpenRouter model name.
+# An OpenRouter model name. OpenRouter lists only the free route, which ends on December 15, 2026: switch to the
+# paid slug when it appears.
+MODEL = "meta/muse-ember-1.1:free"
 OPENROUTER = "https://openrouter.ai/api/v1"
 REASONING = {"reasoning": {"effort": "medium"}}  # OpenRouter's setting, sent outside the OpenAI request schema.
 MAX_MODEL_CALLS = 10
