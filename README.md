@@ -80,7 +80,7 @@ The database checks passed. The reply check caught the false claim. The case stu
 | December 7 · MCP | 70 | 1 | 1 | US$0.0765 | 4.5 s |
 | December 9 · MCP · Muse Ember 1.1 | 72 | 0 | 0 | US$0.0363 | 5.4 s |
 
-On December 7, in `decline-completed` run 3, the agent correctly declined the refund but claimed the merchant handles completed-purchase refunds. The policy does not establish that rule. In `answer-transfer-status` run 3, the judge reached its output limit before returning a verdict. The report records zero critical failures. Cost includes returned agent and judge usage and excludes the unfinished judge call and calibration. Median time covers the agent conversation for scored runs. Ember was free on December 9, so that cost is the judge alone. At Ember's list price, the tokens of one more run of the 24 cases put the agent calls for 72 conversations at about US$0.023, the same as DeepSeek's. The OpenRouter integration also changed to Chat Completions between the two runs.
+On December 7, in `decline-completed` run 3, the agent correctly declined the refund but claimed the merchant handles completed-purchase refunds. The policy does not establish that rule. In `answer-transfer-status` run 3, the judge reached its output limit before returning a verdict. The report records zero critical failures. Cost includes returned agent and judge usage and excludes the unfinished judge call and calibration. Median time covers the agent conversation for scored runs. Ember was free on December 9, so that cost is the judge alone. At Ember's list price, the tokens of one more run of the 24 cases put the agent calls for 72 conversations at about US$0.023, the same as DeepSeek's. The OpenRouter integration also changed to Chat Completions between the December 4 and December 7 runs.
 
 Open **Evaluations** in the app to inspect the replies and tool calls. [Cases](evals/cases.yaml) · [December 4 baseline](https://github.com/ihsanfarabi/wallet-support-agent/blob/e0302ea/evals/results/latest.json) · [December 7 DeepSeek results](https://github.com/ihsanfarabi/wallet-support-agent/blob/1ae9fd5/evals/results/latest.json) · [December 9 Ember results](evals/results/latest.json)
 
@@ -108,7 +108,7 @@ Qwen remains the judge. Jev is cheap enough to run beside it and flag disagreeme
 - **Chat history ends when the server stops.** The server keeps conversations in process memory until it stops, including inactive conversations. Balances, refunds, tickets and agent steps persist in SQLite.
 - **Replies are graded by a model judge.** In the December 7 MCP run, one reply stated a merchant rule that the policy does not contain, and one conversation stayed ungraded because the judge reached its output limit. The calibration set has 19 checks.
 - **Jev is not a replacement judge.** It passed a reply that promised a refund still waiting for staff review.
-- **The agent runs on a free route.** OpenRouter lists Muse Ember 1.1 only as `meta/muse-ember-1.1:free`, and Meta's free period ends on December 15, 2026. Change `MODEL` in [`wallet_agent/agent.py`](wallet_agent/agent.py) when the paid slug appears.
+- **The agent runs on a free route.** OpenRouter lists Muse Ember 1.1 only as `meta/muse-ember-1.1:free`, and Meta's free period ends on December 15, 2026. Set `WALLET_MODEL` in the environment (or update `MODEL` in [`wallet_agent/agent.py`](wallet_agent/agent.py)) when the paid slug appears.
 - **The data is synthetic.** The sample accounts, balances and transactions come from [`wallet_agent/seed.py`](wallet_agent/seed.py).
 
 ## Run it yourself

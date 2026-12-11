@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from statistics import median
 
-from wallet_agent.agent import MODEL, make_client
+from wallet_agent.agent import make_client, model_name
 
 from .grade import NOW, Case, grade_state, load_cases, play, prepare
 from .judge import JUDGE_MODEL, judge
@@ -72,7 +72,7 @@ def summarize(runs: list[dict]) -> dict:
     return {
         "created_at": datetime.now(UTC).isoformat(),
         "tools": "mcp",
-        "agent_model": MODEL,
+        "agent_model": model_name(),
         "judge_model": JUDGE_MODEL,
         "groups": groups,
         "critical": [
@@ -102,7 +102,7 @@ def main() -> None:
             parser.error(f"unknown cases: {', '.join(sorted(unknown))}")
         cases = [case for case in cases if case.id in args.cases]
     jobs = [(case, rep) for case in cases for rep in range(1, args.reps + 1)]
-    print(f"Running {len(jobs)} conversations with {MODEL}.")
+    print(f"Running {len(jobs)} conversations with {model_name()}.")
 
     client = make_client()
     runs = []

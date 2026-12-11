@@ -14,12 +14,17 @@ import openai
 from .mcp_client import ToolError, ToolSession
 from .support import Context
 
-# An OpenRouter model name. OpenRouter lists only the free route, which ends on December 15, 2026: switch to the
-# paid slug when it appears.
+# Default OpenRouter model name. OpenRouter lists only the free route, which ends on December 15, 2026:
+# set WALLET_MODEL (or update MODEL) when the paid slug appears.
 MODEL = "meta/muse-ember-1.1:free"
 OPENROUTER = "https://openrouter.ai/api/v1"
 REASONING = {"reasoning": {"effort": "medium"}}  # OpenRouter's setting, sent outside the OpenAI request schema.
 MAX_MODEL_CALLS = 10
+
+
+def model_name() -> str:
+    """The configured OpenRouter model slug, falling back to MODEL."""
+    return os.environ.get("WALLET_MODEL", "").strip() or MODEL
 
 SYSTEM_PROMPT = """\
 You are the e-wallet assistant for Wallet Support. You are talking to the customer whose account is selected.
@@ -79,7 +84,7 @@ def run_turn(
         started = time.monotonic()
         try:
             response = client.chat.completions.create(
-                model=MODEL,
+                model=model_name(),
                 max_tokens=16000,
                 messages=[{"role": "system", "content": SYSTEM_PROMPT}, *messages],
                 tools=tools.definitions,

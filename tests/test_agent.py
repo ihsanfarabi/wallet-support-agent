@@ -5,7 +5,7 @@ import pytest
 
 from tests.conftest import NOW
 from tests.fakes import FakeClient, api_error, say, status_error, stop, use
-from wallet_agent.agent import OPENROUTER, Conversation, make_client, run_turn
+from wallet_agent.agent import MODEL, OPENROUTER, Conversation, make_client, model_name, run_turn
 
 REFUND = ("request_refund", {"transaction_id": "TRX-101"})
 
@@ -134,3 +134,18 @@ def test_client_never_sends_an_openai_key_to_openrouter(monkeypatch):
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     client = make_client()
     assert client.api_key == "missing" and str(client.base_url).rstrip("/") == OPENROUTER
+
+
+def test_wallet_model_env_overrides_default_model(turn, monkeypatch):
+    monkeypatch.delenv("WALLET_MODEL", raising=False)
+    default_client = FakeClient(say("Hi"))
+    turn(default_client, "Hello")
+    assert default_client.calls[0]["model"] == MODEL == model_name()
+
+    monkeypatch.setenv("WALLET_MODEL", "  ")
+    assert model_name() == MODEL
+
+    monkeypatch.setenv("WALLET_MODEL", "meta/muse-ember-1.1")
+    override_client = FakeClient(say("Hi again"))
+    turn(override_client, "Hello")
+    assert override_client.calls[0]["model"] == "meta/muse-ember-1.1"
